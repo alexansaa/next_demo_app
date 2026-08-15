@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: Dockerfile
     image: next_demo_app:latest
-    runtime: runsc
+    runtime: runc
     user: "1000:1000"
     environment:
       NODE_ENV: production
