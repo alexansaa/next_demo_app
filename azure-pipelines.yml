@@ -1,46 +1,71 @@
 # azure-pipelines.yml
-# Builds & deploys the Next.js demo to your host via the rootless 'dockersvc' agent.
-# Prereq (one-time, done on the host): create & chown /opt/stacks/spai_web_page to dockersvc.
+# Builds & deploys the Next.js app through the rootless dockersvc agent.
+# Prereq on host:
+# /opt/stacks/next_demo_app must exist and be owned by dockersvc.
 
 trigger:
-- master
+  - main
 
 pool:
-name: UIO_App_Pub # your self-hosted pool where the agent runs as 'dockersvc'
+  name: WD_App_Prod
 
 variables:
-APP_NAME: 'spai_web_page'
-SRC_DIR: '.'
-STACK_DIR: '/opt/stacks/spai_web_page'
-PROJECT_NAME: 'spai_web_page' # compose project name (stable names)
-ORIGIN_PORT: '13000' # host loopback port (Cloudflare tunnel targets http://localhost:13000)
+  STACK_DIR: '/opt/stacks/next_demo_app'
+  PROJECT_NAME: 'next_demo_app'
+  ORIGIN_PORT: '13000'
+
 stages:
-- stage: Deploy
-displayName: Build & Deploy spai_web_page
-jobs:
-- job: Deploy_spai_web_page
-displayName: Build & Up (rootless)
-steps:
-- checkout: self
-clean: true
-persistCredentials: false
+  - stage: Deploy
+    displayName: Build & Deploy next_demo_app
 
-- script: |
-set -euo pipefail
-DUID=$(id -u)
-export XDG_RUNTIME_DIR=/run/user/${DUID}
-export DOCKER_HOST=unix://${XDG_RUNTIME_DIR}/docker.sock
+    jobs:
+      - job: Deploy_next_demo_app
+        displayName: Build & Up (rootless)
 
-# copy repo root -> canonical stack dir
-mkdir -p "$(STACK_DIR)"
-rsync -a --delete "$(Build.SourcesDirectory)/" "$(STACK_DIR)/"
+        steps:
+          - checkout: self
+            clean: true
+            persistCredentials: false
 
-cd "$(STACK_DIR)"
-export COMPOSE_PROJECT_NAME="$(PROJECT_NAME)"
+          - script: |
+              set -euo pipefail
 
-docker compose build --pull
-docker compose up -d --remove-orphans
-docker compose ps || true
-docker logs --tail=80 $(APP_NAME) || true
-wget -qO- "http://127.0.0.1:$(ORIGIN_PORT)/" | head -n 5 || true
-displayName: Build image & docker compose up
+              DUID=$(id -u)
+              export XDG_RUNTIME_DIR=/run/user/${DUID}
+              export DOCKER_HOST=unix://${XDG_RUNTIME_DIR}/docker.sock
+
+              echo "Using Docker socket: ${DOCKER_HOST}"
+              docker version
+
+              # Copy repository to canonical deployment directory
+              mkdir -p "$(STACK_DIR)"
+              rsync -a --delete \
+                "$(Build.SourcesDirectory)/" \
+                "$(STACK_DIR)/"
+
+              cd "$(STACK_DIR)"
+
+              export COMPOSE_PROJECT_NAME="$(PROJECT_NAME)"
+
+              docker compose build --pull
+              docker compose up -d --remove-orphans
+
+              docker compose ps
+              docker compose logs --tail=80
+
+              # Fail the deployment if the application is not reachable
+              for attempt in {1..20}; do
+                if wget -qO- "http://127.0.0.1:$(ORIGIN_PORT)/" >/dev/null; then
+                  echo "Application is responding on port $(ORIGIN_PORT)"
+                  exit 0
+                fi
+
+                echo "Waiting for application... attempt ${attempt}/20"
+                sleep 3
+              done
+
+              echo "Application did not become healthy"
+              docker compose logs --tail=200
+              exit 1
+
+            displayName: Build image & deploy with Docker Compose

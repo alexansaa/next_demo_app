@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: spai_web_page:latest
+    image: next_demo_app:latest
     runtime: runsc
     user: "1000:1000"
     environment:
