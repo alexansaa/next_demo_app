@@ -1,0 +1,46 @@
+# azure-pipelines.yml
+# Builds & deploys the Next.js demo to your host via the rootless 'dockersvc' agent.
+# Prereq (one-time, done on the host): create & chown /opt/stacks/spai_web_page to dockersvc.
+
+trigger:
+- master
+
+pool:
+name: UIO_App_Pub # your self-hosted pool where the agent runs as 'dockersvc'
+
+variables:
+APP_NAME: 'spai_web_page'
+SRC_DIR: '.'
+STACK_DIR: '/opt/stacks/spai_web_page'
+PROJECT_NAME: 'spai_web_page' # compose project name (stable names)
+ORIGIN_PORT: '13000' # host loopback port (Cloudflare tunnel targets http://localhost:13000)
+stages:
+- stage: Deploy
+displayName: Build & Deploy spai_web_page
+jobs:
+- job: Deploy_spai_web_page
+displayName: Build & Up (rootless)
+steps:
+- checkout: self
+clean: true
+persistCredentials: false
+
+- script: |
+set -euo pipefail
+DUID=$(id -u)
+export XDG_RUNTIME_DIR=/run/user/${DUID}
+export DOCKER_HOST=unix://${XDG_RUNTIME_DIR}/docker.sock
+
+# copy repo root -> canonical stack dir
+mkdir -p "$(STACK_DIR)"
+rsync -a --delete "$(Build.SourcesDirectory)/" "$(STACK_DIR)/"
+
+cd "$(STACK_DIR)"
+export COMPOSE_PROJECT_NAME="$(PROJECT_NAME)"
+
+docker compose build --pull
+docker compose up -d --remove-orphans
+docker compose ps || true
+docker logs --tail=80 $(APP_NAME) || true
+wget -qO- "http://127.0.0.1:$(ORIGIN_PORT)/" | head -n 5 || true
+displayName: Build image & docker compose up
